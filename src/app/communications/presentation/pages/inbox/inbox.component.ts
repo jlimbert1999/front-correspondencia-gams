@@ -192,35 +192,23 @@ send(item: Communication) {
     attachmentsCount: item.attachmentsCount,
     isOriginal: item.isOriginal,
   };
-  
+
   const dialogRef = this.dialogRef.open(SubmissionDialogComponent, {
     maxWidth: '1100px',
     width: '1100px',
     data,
   });
-dialogRef.afterClosed().subscribe((result: any) => {
-  if (!result) return;
 
-  if (result.success) {
-    this.removeItemsDataSource([item.id]);
+  dialogRef.afterClosed().subscribe((result: any) => {
+    if (!result) return;
 
-    if (result.messageId) {
-      setTimeout(() => {
-        this.checkWhatsAppStatus(result.messageId, item.procedure.code);
-      }, 2000);
+    if (result.removeFromList) {
+      this.removeItemsDataSource([item.id]);
     }
-  }
-});}
-
-private checkWhatsAppStatus(messageId: string, procedureCode: string) {
-  console.log(`Verificando estado del mensaje ${messageId} para el trámite ${procedureCode}`);
-  
-  this.toastService.showToast({
-    title: 'Estado de WhatsApp',
-    description: `Mensaje para ${procedureCode} enviado correctamente`,
-    severity: 'info'
   });
 }
+
+
   accept(items: Communication[]): void {
     this.alertService
       .confirmDialog({

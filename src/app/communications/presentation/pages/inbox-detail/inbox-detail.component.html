@@ -18,6 +18,7 @@
         <mat-icon>archive</mat-icon>
       </button>
       <button mat-icon-button 
+       *ngIf="data()?.procedure?.group === 'ExternalProcedure'"
         matTooltip="Notificar por WhatsApp" 
         (click)="notify([communication])">
         <svg

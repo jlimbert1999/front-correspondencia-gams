@@ -154,27 +154,31 @@ export default class InboxDetailComponent {
     //   });
   }
 
-  send() {
-    const data: submissionData = {
-      mode: 'forward',
-      communicationId: this.communication.id,
-      procedure: {
-        id: this.communication.procedure.ref,
-        code: this.communication.procedure.code,
-      },
-      attachmentsCount: this.communication.attachmentsCount,
-      isOriginal: this.communication.isOriginal,
-    };
-    const dialogRef = this.dialogRef.open(SubmissionDialogComponent, {
-      maxWidth: '1100px',
-      width: '1100px',
-      data,
-    });
-    dialogRef.afterClosed().subscribe((message: string) => {
-      if (!message) return;
+ send() {
+  const data: submissionData = {
+    mode: 'forward',
+    communicationId: this.communication.id,
+    procedure: {
+      id: this.communication.procedure.ref,
+      code: this.communication.procedure.code,
+    },
+    attachmentsCount: this.communication.attachmentsCount,
+    isOriginal: this.communication.isOriginal,
+  };
+
+  const dialogRef = this.dialogRef.open(SubmissionDialogComponent, {
+    maxWidth: '1100px',
+    width: '1100px',
+    data,
+  });
+
+  dialogRef.afterClosed().subscribe((result: any) => {
+    if (!result) return;
+    if (result.removeFromList) {
       this.finalizeAndReturn(this.communication.id);
-    });
-  }
+    }
+  });
+}
 
   archive() {
     const dialogRef = this.dialogRef.open(ArchiveDialogComponent, {
@@ -259,16 +263,6 @@ export default class InboxDetailComponent {
     }
   }
 
-private checkWhatsAppStatus(messageId: string, procedureCode: string, success: boolean) {
-  console.log(`Verificando estado del mensaje ${messageId} para el trámite ${procedureCode}`);
-
-  this.toastService.showToast({
-    title: success ? 'WhatsApp enviado' : 'Error al enviar WhatsApp',
-    description: `Trámite ${procedureCode}`,
-    severity: success ? 'success' : 'error'
-  });
-}
-
 notify(items: Communication[]) {
   const dialogRef = this.dialogRef.open(NotifyDialogComponent, {
     width: '600px',
@@ -279,6 +273,7 @@ notify(items: Communication[]) {
     if (!result) return;
       this.notificationClient.notify(result.ids, result.observation).subscribe({
         next: (results) => {
+
           results.forEach(res => {
             this.toastService.showToast({
               title: res.success ? 'Notificación enviada' : 'Error en notificación',
@@ -288,6 +283,7 @@ notify(items: Communication[]) {
           });
         },
         error: () => {
+
           this.toastService.showToast({
             title: 'Error',
             description: 'No se pudo enviar la notificación al servidor',

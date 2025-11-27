@@ -206,7 +206,9 @@
               <mat-icon>archive</mat-icon>
               Archivar
             </button>
-<button mat-menu-item (click)="notify([row])">
+<button mat-menu-item 
+ *ngIf="row.procedure.group === 'ExternalProcedure'" 
+        (click)="notify([row])">
   <mat-icon style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;">
     <svg xmlns="http://www.w3.org/2000/svg"
          viewBox="0 0 24 24"
@@ -225,7 +227,7 @@
           </mat-menu>
         </td>
       </ng-container>
-      <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+      <tr mat-header-row *matHeaderRozzwDef="displayedColumns"></tr>
       <tr
         mat-row
         *matRowDef="let row; columns: displayedColumns"

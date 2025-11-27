@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  inject,
+  OnInit,
+  OnDestroy,
+  AfterViewInit,
+  ViewChild,
+  ElementRef,
+  ChangeDetectorRef,
+} from '@angular/core';
 import {
   FormBuilder,
   FormGroup,
@@ -9,111 +19,213 @@ import {
   MatDialogRef,
   MAT_DIALOG_DATA,
   MatDialogModule,
-  MatDialog,
 } from '@angular/material/dialog';
-import { MatButtonModule } from '@angular/material/button';
-import { MatInputModule } from '@angular/material/input';
-import { MatFormFieldModule } from '@angular/material/form-field';
+import { CommonModule } from '@angular/common';
 import { Communication } from '../../../domain';
-import { NgIf } from '@angular/common';
-import { NotificationService, NotificationHistory } from '../../../presentation/services/notification.service';
-import { NotificationHistoryDialogComponent } from '../notification-history-dialog/notification-history-dialog.component';
+import { NotificationService } from '../../../presentation/services/notification.service';
+import { SocketService } from '../../../../layout/presentation/services/socket.service';
+import { MatIconModule } from '@angular/material/icon';
+import { Subscription } from 'rxjs';
+
+interface ChatMessage {
+  text: string;
+  success: boolean;
+  timestamp: string;
+  senderName?: string;
+  senderRole?: string;
+}
 
 @Component({
   selector: 'app-notify-dialog',
   standalone: true,
-  imports: [
-    MatDialogModule,
-    MatButtonModule,
-    MatInputModule,
-    MatFormFieldModule,
-    ReactiveFormsModule,
-    NgIf,
-  ],
-  template: `
-    <h2 mat-dialog-title>
-      Notificación de {{ data.length > 1 ? 'trámites' : 'trámite' }}
-    </h2>
-
-    <mat-dialog-content>
-      <form [formGroup]="notifyForm">
-        <div class="flex flex-col gap-y-4">
-          <div class="text-md mb-4">
-            @if (data.length > 1) {
-              Se notificará un total de {{ data.length }} trámites.
-            } @else {
-              El trámite {{ data[0].procedure.code }} será notificado.
-            }
-          </div>
-
-          <mat-form-field appearance="outline" class="w-full">
-            <mat-label>Observación</mat-label>
-            <textarea
-              matInput
-              formControlName="observation"
-              rows="4"
-              placeholder="Ingrese la observación"
-            ></textarea>
-            <mat-error *ngIf="observation?.hasError('required')">
-              La observación es obligatoria.
-            </mat-error>
-            <mat-error *ngIf="observation?.hasError('minlength')">
-              Debe tener al menos 4 caracteres.
-            </mat-error>
-          </mat-form-field>
-        </div>
-      </form>
-    </mat-dialog-content>
-
-    <mat-dialog-actions align="end">
-      <button mat-button color="warn" (click)="openHistory()">Historial</button>
-      <button mat-button color="warn" mat-dialog-close>Cancelar</button>
-      <button
-        mat-button
-        color="primary"
-        [disabled]="notifyForm.invalid"
-        (click)="send()"
-      >
-        Enviar
-      </button>
-    </mat-dialog-actions>
-  `,
+  imports: [CommonModule, ReactiveFormsModule, MatDialogModule, MatIconModule],
+  templateUrl: './notify-dialog.component.html',
+  styleUrls: ['./notify-dialog.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class NotifyDialogComponent {
+export class NotifyDialogComponent implements OnInit, OnDestroy, AfterViewInit {
   private readonly fb = inject(FormBuilder);
   private readonly dialogRef = inject(MatDialogRef<NotifyDialogComponent>);
-  private readonly dialog = inject(MatDialog);
   private readonly notificationService = inject(NotificationService);
-  data: Communication[] = inject(MAT_DIALOG_DATA);
+  private readonly socketService = inject(SocketService);
+  private readonly cdr = inject(ChangeDetectorRef);
 
-  notifyForm: FormGroup = this.fb.nonNullable.group({
-    observation: ['', [Validators.required, Validators.minLength(4)]],
-  });
+  data: Communication[] = inject(MAT_DIALOG_DATA);
+  notifyForm: FormGroup;
+  messages: ChatMessage[] = [];
+  socketSub?: Subscription;
+
+  @ViewChild('chatContainer') chatContainer!: ElementRef<HTMLDivElement>;
+  @ViewChild('chatInput') chatInput!: ElementRef<HTMLTextAreaElement>;
+
+  private initialDataLoaded = false;
+  private scrollTimeout: any;
+
+  applicantName: string = '';
+  procedureCode: string = '';
+
+  constructor() {
+    this.notifyForm = this.fb.group({
+      observation: ['', [Validators.required, Validators.minLength(4)]],
+    });
+  }
+
+  ngOnInit(): void {
+    const firstItem = this.data[0];
+    this.procedureCode = firstItem?.procedure?.code ?? '---';
+
+    const procedureCodes = this.data
+      .map((item) => item.procedure?.code)
+      .filter(Boolean);
+
+    if (!procedureCodes.length) return;
+
+    procedureCodes.forEach((code) => this.loadAllHistory(code));
+    this.listenSocketMessages();
+
+    this.notifyForm.get('observation')?.valueChanges.subscribe(() => {
+      this.adjustTextareaHeight();
+    });
+  }
+
+  ngAfterViewInit(): void {
+    this.scheduleInitialScroll();
+  }
+
+  ngOnDestroy(): void {
+    this.socketSub?.unsubscribe();
+    if (this.scrollTimeout) clearTimeout(this.scrollTimeout);
+  }
 
   get observation() {
     return this.notifyForm.get('observation');
   }
 
-  send() {
-    if (this.notifyForm.valid) {
-      const ids = this.data.map((item) => item.procedure.code);
-      console.log('Enviando IDs:', ids);
-      this.dialogRef.close({
-        ids: ids,
-        observation: this.notifyForm.value.observation,
-      });
+ send(): void {
+  if (this.notifyForm.invalid) return;
+
+  const observation = this.notifyForm.value.observation;
+  const ids = this.data.map((item) => item.procedure.code);
+  const timestamp = new Date().toLocaleString();
+
+  // Mostrar el mensaje que envió el usuario
+  this.messages.push({
+    text: observation,
+    success: false,
+    timestamp,
+    senderName: 'Tú',
+  });
+
+  this.cdr.detectChanges();
+  this.scrollToBottom();
+
+  // Enviar al backend, pero ya no mostrar mensaje de éxito/error aquí
+  this.notificationService.sendObservation(ids, observation).subscribe({
+    next: () => {},
+    error: () => {},
+  });
+
+  this.notifyForm.reset();
+  this.resetTextareaHeight();
+}
+
+  private listenSocketMessages(): void {
+  this.socketSub = this.socketService
+    .listen('whatsappNotification')
+    .subscribe((data: any) => {
+      const messageText = data.success
+        ? 'Mensaje enviado exitosamente'
+        : 'Error en el envío del mensaje';
+
+      const newMessage: ChatMessage = {
+        text: messageText,
+        success: data.success,
+        timestamp: new Date().toLocaleString(),
+        senderName: 'Sistema',
+      };
+
+      this.messages.push(newMessage);
+      this.cdr.detectChanges();
+      this.scrollToBottom();
+    });
+}
+
+
+  close(): void {
+    this.dialogRef.close();
+  }
+
+  private loadAllHistory(code: string) {
+    this.notificationService.getHistory(code).subscribe({
+      next: (res) => {
+        const items = Array.isArray(res.items) ? res.items : res.items ?? [];
+        if (!items.length) {
+          this.initialDataLoaded = true;
+          return;
+        }
+
+        const newMessages = items
+          .map((item: any) => ({
+            text: item.observation ?? item.message ?? '(sin texto)',
+            success: true,
+            timestamp: new Date(item.createdAt).toLocaleString(),
+            senderName: item.senderName ?? 'Desconocido',
+            senderRole: item.senderRole ?? '',
+          }))
+          .sort(
+            (a, b) =>
+              new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          );
+
+        this.messages = [...this.messages, ...newMessages];
+        this.initialDataLoaded = true;
+        this.cdr.detectChanges();
+        this.scheduleInitialScroll();
+      },
+      error: () => {
+        this.initialDataLoaded = true;
+      },
+    });
+  }
+
+  private scheduleInitialScroll() {
+    if (this.scrollTimeout) clearTimeout(this.scrollTimeout);
+    this.scrollTimeout = setTimeout(() => this.scrollToBottomInstant(), 100);
+  }
+
+  private scrollToBottomInstant() {
+    if (this.chatContainer?.nativeElement) {
+      const container = this.chatContainer.nativeElement;
+      container.scrollTop = container.scrollHeight;
     }
   }
 
- selectedDate?: string; 
-openHistory() {
-  const procedureCode = this.data[0].procedure.code;
+  private scrollToBottom() {
+    if (this.chatContainer?.nativeElement) {
+      const container = this.chatContainer.nativeElement;
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    }
+  }
 
-  this.dialog.open(NotificationHistoryDialogComponent, {
-    width: '600px',
-    data: { procedureCode } 
-  });
-}
+  private adjustTextareaHeight() {
+    setTimeout(() => {
+      if (this.chatInput?.nativeElement) {
+        const textarea = this.chatInput.nativeElement;
+        textarea.style.height = 'auto';
+        const lineHeight = 20;
+        const minHeight = 44;
+        const maxHeight = 4 * lineHeight + 24;
+        textarea.style.height =
+          Math.min(Math.max(textarea.scrollHeight, minHeight), maxHeight) + 'px';
+      }
+    });
+  }
 
+  private resetTextareaHeight() {
+    setTimeout(() => {
+      if (this.chatInput?.nativeElement) {
+        this.chatInput.nativeElement.style.height = 'auto';
+      }
+    });
+  }
 }
